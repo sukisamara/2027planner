@@ -311,7 +311,7 @@ input:not([type=checkbox]):not([type=radio]),textarea{cursor:text!important}}
 <div id="toast" role="status" hidden></div>
 <dialog id="dlg"></dialog>
 <script src="config.js?v=c3870c95"></script>
-<script src="cloud.js?v=d0e1f0e9"></script>
+<script src="cloud.js?v=d3072b37"></script>
 <script>
 {
 const $=s=>document.querySelector(s),app=$('#app'),dock=$('#dock'),dlg=$('#dlg'),toast=$('#toast');
@@ -851,6 +851,11 @@ if(matchMedia('(hover:hover) and (pointer:fine)').matches){
   addEventListener('pointermove',e=>{if(e.pointerType!=='mouse')return;P=[e.clientX,e.clientY];T=e.target;show()},{passive:true});addEventListener('click',()=>setTimeout(()=>{T=document.elementFromPoint(...P);show()},120));document.documentElement.addEventListener('pointerleave',()=>cl.classList.remove('on'));
 }
 window.planner={say,setWidget:w=>put({t:'settings',...items.get('settings'),id:'settings',widget:w},w?'Widget on':'Widget off')};
+/* ---------- links from the phone widgets ---------- */
+function link(){if(!ready)return;const h=location.hash.slice(1);if(!h)return;history.replaceState(null,'',location.pathname+location.search);
+  if(h.startsWith('idea=')){let v='';try{v=decodeURIComponent(h.slice(5)).trim().slice(0,500)}catch{}if(v){ui.dump='board';ui.page=0;go('dump');put({id:nid(),t:'thought',text:v,at:Date.now()},'Out of your head')}}
+  else if(DK.some(x=>x[0]===h)){go(h);scrollTo(0,0)}}
+addEventListener('hashchange',link);
 /* ---------- start ---------- */
 function goLocal(){if(mode!=='wait')return;mode='local';try{const s=JSON.parse(localStorage.getItem('season')||'[]');for(const[k,v]of s)if(!items.has(k))items.set(k,v)}catch{}render()}
 async function connect(){
@@ -865,7 +870,7 @@ async function connect(){
     pend.forEach((v,k)=>v?next.set(k,v):next.delete(k));
     if(q.metadata?.fromCache&&!next.size)return;
     const key=m=>JSON.stringify([...m].sort((a,b)=>a[0]<b[0]?-1:1).map(([k,v])=>[k,Object.entries(v).sort((a,b)=>a[0]<b[0]?-1:1)])),same=ready&&key(next)===key(items);items=next;const was=ready;ready=true;mode='db';
-    if(!same||!was){if(dr?.on||ui.busy&&was)return;render()}flush()},
+    if(!same||!was){if(dr?.on||ui.busy&&was)return;render()}flush();link()},
     ()=>{clearTimeout(timer);if(!ready){ref=null;goLocal();say('Couldn’t reach your saved year. Reload to try again.')}});
 }
 const boot=d=>{if(d?.v)ui={...ui,...d,busy:false};if(!V[ui.v])ui.v='today';render();connect()};
