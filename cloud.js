@@ -33,10 +33,20 @@ if (on) {
     doc: id => ({set: v => FS.setDoc(ref(id), v), delete: () => FS.deleteDoc(ref(id))}),
     // Metadata changes matter: an empty account is only confirmed by one. If the server stays quiet, open anyway.
     onSnapshot: (ok, bad) => FS.onSnapshot(col(), {includeMetadataChanges: true}, q => {
-      items = new Map(q.docs.map(d => [d.id, d.data()])); clearTimeout(quiet); ok(q); later();
+      items = new Map(q.docs.map(d => [d.id, d.data()])); clearTimeout(quiet); ok(q); later(); inbox();
       if (q.metadata.fromCache && !q.docs.length) quiet = setTimeout(() => ok({docs: [], metadata: {fromCache: false}}), 6000);
     }, e => { if (e.code === 'permission-denied') { gate.hidden = false; msg('This Google account isn’t allowed. Check the email in your Firestore rules, then sign in again.'); document.getElementById('gin').hidden = false; AU.signOut(auth); } bad(e); })
   })};
+  // Ideas typed into the phone widget wait here. Move each one into the brain dump, then clear it.
+  let box = ''; const took = new Set();
+  function inbox() {
+    const id = items.get('settings')?.widget; if (!id || id === box) return; box = id;
+    FS.onSnapshot(FS.collection(db, 'inbox', id, 'ideas'), {includeMetadataChanges: false}, q => q.docs.forEach(async d => {
+      if (took.has(d.id)) return; took.add(d.id);
+      const v = d.data(), text = String(v.text || '').trim().slice(0, 500), to = 'in' + d.id.replace(/\W/g, '');
+      try { if (text) await FS.setDoc(ref(to), {id: to, t: 'thought', text, at: +v.at || Date.now()}); await FS.deleteDoc(FS.doc(db, 'inbox', id, 'ideas', d.id)); } catch (e) { took.delete(d.id); console.error('inbox', e); }
+    }), e => { box = ''; console.warn('inbox', e.code); });
+  }
   window.claude = {use: async n => { if (n === 'db') { await user; return store; } if (n === 'user') { await user; return {id: async () => uid}; } return null; }};
   start();
 }
@@ -83,8 +93,32 @@ async function load() {
 }
 `;
 const ideaCode = id => base(id, 'brain dump') + `
+const INBOX = URL.replace("/widget/", "/inbox/").replace("?key=", "/ideas?key=");
+const fm = FileManager.local(), qf = fm.joinPath(fm.documentsDirectory(), "suki-2027-ideas.json");
+const read = () => { try { return JSON.parse(fm.readString(qf)); } catch (e) { return {wait: [], base: null, sent: 0}; } };
+const keep = q => fm.writeString(qf, JSON.stringify(q));
+// Sends every idea still waiting. Anything that fails stays on the phone for next time.
+async function send() {
+  const q = read(), left = []; let code = 200;
+  for (const x of q.wait) {
+    try {
+      const r = new Request(INBOX + "&documentId=" + x.id);
+      r.method = "POST"; r.timeoutInterval = 10;
+      r.headers = {"Content-Type": "application/json"};
+      r.body = JSON.stringify({fields: {text: {stringValue: x.text}, at: {integerValue: String(x.at)}}});
+      await r.loadString();
+      code = r.response.statusCode;
+      if (code === 200 || code === 409) q.sent++; else left.push(x);
+    } catch (e) { code = 0; left.push(x); }
+  }
+  q.wait = left; keep(q);
+  return left.length ? code : 200;
+}
 if (config.runsInWidget) {
-  const data = await load(), n = data && data.dom ? data.dom.mind : 0, small = config.widgetFamily === "small";
+  await send();
+  const data = await load(), mind = data && data.dom ? data.dom.mind : 0, q = read(), small = config.widgetFamily === "small";
+  if (mind !== q.base) { if (q.base !== null) q.sent = 0; q.base = mind; keep(q); }
+  const n = mind + q.sent + q.wait.length;
   const w = new ListWidget();
   w.backgroundColor = navy;
   w.url = URLScheme.forRunningScript();
@@ -96,16 +130,25 @@ if (config.runsInWidget) {
   pill.backgroundColor = coral; pill.cornerRadius = 16; pill.setPadding(7, 14, 7, 14);
   add(pill, "+ Add an idea", body(14), navy);
   row.addSpacer();
-  w.refreshAfterDate = new Date(Date.now() + 60 * 60 * 1000);
+  w.refreshAfterDate = new Date(Date.now() + 30 * 60 * 1000);
   Script.setWidget(w);
 } else {
-  const a = new Alert();
-  a.title = "What's on your mind?";
-  a.addTextField("Type it before it goes");
-  a.addAction("Save");
-  a.addCancelAction("Cancel");
-  const pick = await a.presentAlert(), text = a.textFieldValue(0).trim();
-  if (pick === 0 && text) Safari.open(HOME + "#idea=" + encodeURIComponent(text));
+  let again = true, title = "What's on your mind?", note = "";
+  while (again) {
+    const a = new Alert();
+    a.title = title; a.message = note;
+    a.addTextField("Type it before it goes");
+    a.addAction("Save");
+    a.addCancelAction("Done");
+    const pick = await a.presentAlert(), text = a.textFieldValue(0).trim().slice(0, 500);
+    if (pick !== 0 || !text) break;
+    const q = read();
+    q.wait.push({id: "i" + Date.now() + Math.random().toString(36).slice(2, 8), text, at: Date.now()});
+    keep(q);
+    const code = await send();
+    title = code === 200 ? "Saved" : "Saved on this phone";
+    note = code === 200 ? "Anything else?" : code === 403 ? "Your planner isn't accepting ideas yet. Add the inbox rule in Firebase and this will send itself." : "It will send itself when you're back online.";
+  }
 }
 Script.complete();
 `;

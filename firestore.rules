@@ -10,6 +10,14 @@ service cloud.firestore {
     match /users/{uid}/items/{item} {
       allow read, write: if me() && request.auth.uid == uid;
     }
+    // Ideas typed into the phone widget. The widget can only drop one in, and only you can read or clear them.
+    match /inbox/{secret}/ideas/{idea} {
+      allow read, delete: if me();
+      allow create: if exists(/databases/$(database)/documents/widget/$(secret))
+        && request.resource.data.keys().hasOnly(['text', 'at'])
+        && request.resource.data.text is string
+        && request.resource.data.text.size() <= 500;
+    }
     // The phone widget. Your phone reads one summary by its long secret name. Nobody can list the names.
     match /widget/{secret} {
       allow get: if true;
