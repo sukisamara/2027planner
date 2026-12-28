@@ -2,7 +2,7 @@
 {
 const V = '13.5.1', URL_ = f => `https://www.gstatic.com/firebasejs/${V}/firebase-${f}.js`;
 const cfg = window.FIREBASE || {}, on = !!cfg.apiKey;
-let FS, AU, auth, db, uid, items = new Map(), lastSent = '';
+let quiet, FS, AU, auth, db, uid, items = new Map(), lastSent = '';
 const S = document.createElement('style');
 S.textContent = `#gate{position:fixed;inset:0;z-index:60;background:#FAF5CF;color:#0B0F2E;display:grid;place-content:center;justify-items:center;gap:16px;text-align:center;padding:24px}#gate[hidden]{display:none}#gate h1{color:#0B0F2E;font:400 clamp(90px,24vw,150px)/.85 "League Gothic",Impact,sans-serif;text-transform:uppercase}#gate img{width:150px;border-radius:34px}#gate p{max-width:36ch}`;
 document.head.append(S);
@@ -31,8 +31,10 @@ if (on) {
   const col = () => FS.collection(db, 'users', uid, 'items'), ref = id => FS.doc(db, 'users', uid, 'items', id);
   const store = {collection: () => ({
     doc: id => ({set: v => FS.setDoc(ref(id), v), delete: () => FS.deleteDoc(ref(id))}),
-    onSnapshot: (ok, bad) => FS.onSnapshot(col(), {includeMetadataChanges: false}, q => {
-      items = new Map(q.docs.map(d => [d.id, d.data()])); ok(q); later();
+    // Metadata changes matter: an empty account is only confirmed by one. If the server stays quiet, open anyway.
+    onSnapshot: (ok, bad) => FS.onSnapshot(col(), {includeMetadataChanges: true}, q => {
+      items = new Map(q.docs.map(d => [d.id, d.data()])); clearTimeout(quiet); ok(q); later();
+      if (q.metadata.fromCache && !q.docs.length) quiet = setTimeout(() => ok({docs: [], metadata: {fromCache: false}}), 6000);
     }, e => { if (e.code === 'permission-denied') { gate.hidden = false; msg('This Google account isn’t allowed. Check the email in your Firestore rules, then sign in again.'); document.getElementById('gin').hidden = false; AU.signOut(auth); } bad(e); })
   })};
   window.claude = {use: async n => { if (n === 'db') { await user; return store; } if (n === 'user') { await user; return {id: async () => uid}; } return null; }};
